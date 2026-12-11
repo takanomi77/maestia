@@ -37,7 +37,9 @@ button{cursor:pointer;background:none;border:0;padding:0;text-align:left}
 .menu-top{display:flex;align-items:center;gap:16px;padding-bottom:22px;border-bottom:1px solid rgba(245,240,230,.14)}
 .menu-search{flex:1;display:flex;align-items:center;gap:12px;border-bottom:1px solid rgba(245,240,230,.3);padding:8px 2px;min-width:0}
 .menu-search span{color:var(--bronze);font-size:14px}
-.menu-search input{flex:1;background:none;border:0;color:var(--ivory);font-size:15px;outline:none;min-width:0}
+.menu-search input{flex:1;background:none;border:0;color:var(--ivory);font-size:15px;min-width:0}
+.menu-search input:focus-visible{outline:2px solid var(--bronze);outline-offset:4px;border-radius:1px;background:rgba(245,240,230,.08)}
+.menu-search:focus-within{border-bottom-color:var(--bronze);box-shadow:0 0 0 3px rgba(184,155,122,.3)}
 .menu-search input::placeholder{color:rgba(245,240,230,.42)}
 .close{font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;border:1px solid rgba(245,240,230,.4);border-radius:999px;padding:9px 15px;color:var(--ivory);flex:none}
 .close:hover,.close:focus-visible{background:rgba(245,240,230,.12)}
@@ -67,6 +69,7 @@ body.locked{overflow:hidden}
 .btn:hover{background:var(--obsidian)}
 .btn.ghost{background:transparent;color:var(--charcoal);border-color:var(--line-strong)}
 .btn.ghost:hover{background:var(--champagne);border-color:var(--bronze)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
 
 .sculpture{grid-column:6/span 7;grid-row:1;align-self:center;justify-self:end;position:relative;width:100%;height:clamp(230px,36vw,470px);z-index:1;pointer-events:none}
 .orb{position:absolute;inset:10% 16% 16% 26%;border-radius:50%;background:radial-gradient(circle at 34% 26%,#FCF8F0 0,#E9DDCA 28%,var(--champagne) 50%,var(--bronze) 76%,#6B5E50 100%);box-shadow:inset -20px -28px 48px rgba(11,11,11,.26),26px 34px 60px rgba(41,40,38,.2)}
@@ -379,10 +382,36 @@ details.item p{margin-top:10px}
     </div>
     <div class='blk'>
       <h2>Bring data in</h2>
-      <p class='note'>Choose a MAESTIA file. Items already here are kept and not doubled. Nothing is deleted.</p>
+      <p class='note'>Choose a MAESTIA file. Every record already here is kept. Nothing is deleted. Each file is checked in full before anything is written.</p>
       <label class='btn ghost' style='margin-top:16px'>Choose a file<input class='sr-only' type='file' id='importFile' accept='.json,application/json'></label>
+      <div class='note' id='importPanel' role='group' aria-label='Import preview' hidden>
+        <p id='importSummary' style='margin:12px 0'></p>
+        <div class='actions'>
+          <button class='btn' id='importApply' type='button'>Add new records</button>
+          <button class='btn ghost' id='importAll' type='button' hidden>Add all, including exact copies</button>
+          <button class='btn ghost' id='importCancel' type='button'>Cancel</button>
+        </div>
+      </div>
       <p class='note' id='importInfo' role='status'></p>
     </div>
+  </div>
+
+  <div class='blk' id='recoveryPanel' role='alert' hidden style='margin-top:32px'>
+    <h2>Recovery files</h2>
+    <p class='note'>Import stopped. Save all three files before you reload. This panel closes only when you press Close. A reload also closes it.</p>
+    <ol class='note' style='padding-left:20px;max-width:60ch'>
+      <li><b>Original import file</b> — unchanged, exactly the file you chose.</li>
+      <li><b>Intended result</b> — what the import tried to write. This is not the current storage state.</li>
+      <li><b>Storage as read back</b> — what this browser holds now, or “could not be read”.</li>
+    </ol>
+    <div class='actions'>
+      <button class='btn ghost' id='saveOriginal' type='button'>Save original import file</button>
+      <button class='btn ghost' id='saveIntended' type='button'>Save intended result</button>
+      <button class='btn ghost' id='saveObserved' type='button'>Save storage as read back</button>
+      <button class='btn' id='recoveryClose' type='button'>Close</button>
+    </div>
+    <p class='note'>A download can fail or be cancelled. The page cannot see that. If a file did not save, tap its button again. Each button works on its own.</p>
+    <p class='note' id='recoveryInfo' role='status'></p>
   </div>
 </section>
 
@@ -480,44 +509,203 @@ $('#exportBtn').onclick=()=>{
   ping('Data file prepared.');
 };
 
-const norm={
-  tasks:o=>({text:String(o.text==null?'':o.text).trim(),date:String(o.date==null?'':o.date),done:!!o.done}),
-  notes:o=>({title:String(o.title==null?'Untitled note':o.title),text:String(o.text==null?'':o.text),date:String(o.date==null?new Date().toLocaleString():o.date)}),
-  cards:o=>({front:String(o.front==null?'':o.front).trim(),back:String(o.back==null?'':o.back).trim()})
-};
+/* ---------- Import: validate all, write last, verify the write ---------- */
+const DKEY=['tasks','notes','cards'];
+let pend=null, recov=null;
+const dget=k=>localStorage.getItem('maestia2.'+k);
+
+function strictRecord(k,o,i){
+  const bad=m=>'File rejected: '+k+' item '+(i+1)+' '+m+'. Nothing was changed.';
+  if(!o||typeof o!=='object'||Array.isArray(o))throw new Error(bad('is not a record'));
+  if(k==='tasks'){
+    if(typeof o.text!=='string'||!o.text.trim())throw new Error(bad('has no task text'));
+    if(o.date!=null&&typeof o.date!=='string')throw new Error(bad('has a date that is not text'));
+    if(o.done!=null&&typeof o.done!=='boolean')throw new Error(bad('has a done flag that is not true or false'));
+    return {text:o.text.trim(),date:o.date==null?'':o.date,done:o.done===true};
+  }
+  if(k==='notes'){
+    if(o.title!=null&&typeof o.title!=='string')throw new Error(bad('has a title that is not text'));
+    if(o.text!=null&&typeof o.text!=='string')throw new Error(bad('has note text that is not text'));
+    if(o.date!=null&&typeof o.date!=='string')throw new Error(bad('has a date that is not text'));
+    const title=(o.title||'').trim(), text=o.text||'';
+    if(!title&&!text.trim())throw new Error(bad('is empty'));
+    return {title:title||'Untitled note',text,date:o.date==null?'':o.date};
+  }
+  if(typeof o.front!=='string'||!o.front.trim())throw new Error(bad('has no front side'));
+  if(typeof o.back!=='string'||!o.back.trim())throw new Error(bad('has no back side'));
+  return {front:o.front.trim(),back:o.back.trim()};
+}
+
+const dsig=(k,r)=>k==='tasks'?JSON.stringify([r.text,r.date,r.done===true])
+  :k==='notes'?JSON.stringify([r.title,r.text,r.date])
+  :JSON.stringify([r.front,r.back]);
+
+function readStored(k){
+  const raw=dget(k);
+  if(raw===null)return {exists:false,list:[]};
+  let v;
+  try{v=JSON.parse(raw)}catch(e){throw new Error('Your saved '+k+' could not be read, so the import stopped to protect them. Nothing was changed.')}
+  if(!Array.isArray(v))throw new Error('Your saved '+k+' is not in the expected shape, so the import stopped. Nothing was changed.');
+  return {exists:true,list:v};
+}
+
+function prepareImport(text){
+  const info=$('#importInfo');
+  $('#importPanel').hidden=true;
+  let raw;
+  try{raw=JSON.parse(text)}catch(e){info.textContent='That file is not valid JSON. Nothing was changed.';return}
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)){info.textContent='That file is not a MAESTIA export. Nothing was changed.';return}
+  const bag=(raw.keys&&typeof raw.keys==='object'&&!Array.isArray(raw.keys))?raw.keys:raw;
+  const has=k=>Object.prototype.hasOwnProperty.call(bag,k);
+  if(!DKEY.some(has)){info.textContent='That file holds no tasks, notes or cards. Nothing was changed.';return}
+
+  const incoming={};
+  try{
+    DKEY.forEach(k=>{
+      if(!has(k))return;
+      if(!Array.isArray(bag[k]))throw new Error('File rejected: '+k+' is not a list. Nothing was changed.');
+      incoming[k]=bag[k].map((o,i)=>strictRecord(k,o,i));
+    });
+  }catch(e){info.textContent=e.message;return}
+
+  const stored={};
+  try{DKEY.forEach(k=>{stored[k]=readStored(k)})}catch(e){info.textContent=e.message;return}
+
+  const itemsNew={}, itemsAll={};
+  let newCount=0, sameCount=0;
+  DKEY.forEach(k=>{
+    if(!incoming[k])return;
+    itemsAll[k]=incoming[k];
+    const seen={};
+    stored[k].list.forEach(r=>{try{seen[dsig(k,r)]=1}catch(e){}});
+    itemsNew[k]=[];
+    incoming[k].forEach(r=>{
+      const s=dsig(k,r);
+      if(seen[s]){sameCount++} else {itemsNew[k].push(r);newCount++}
+    });
+  });
+
+  if(!newCount&&!sameCount){info.textContent='That file holds no records. Nothing was changed.';return}
+
+  pend={text,incoming,stored,itemsNew,itemsAll,newCount,sameCount};
+  $('#importPanel').hidden=false;
+  $('#importSummary').textContent='File read. New records: '+newCount+'. Exact copies of records already here: '+sameCount+'.';
+  const apply=$('#importApply');
+  apply.textContent='Add '+newCount+' new record'+(newCount===1?'':'s');
+  apply.disabled=newCount===0;
+  const all=$('#importAll');
+  all.textContent='Add all, including '+sameCount+' exact cop'+(sameCount===1?'y':'ies');
+  all.hidden=sameCount===0;
+  info.textContent='';
+}
+
+function rollback(snap,touched){
+  const bad=[];
+  touched.forEach(k=>{
+    try{
+      if(snap[k]===null)localStorage.removeItem('maestia2.'+k);
+      else localStorage.setItem('maestia2.'+k,snap[k]);
+    }catch(e){bad.push(k)}
+  });
+  const notRestored=DKEY.filter(k=>{try{return dget(k)!==snap[k]}catch(e){return true}});
+  return {ok:bad.length===0&&notRestored.length===0,bad:bad.concat(notRestored).filter((v,i,a)=>a.indexOf(v)===i)};
+}
+
+function saveText(name,text,label){
+  const info=$('#recoveryInfo');
+  try{
+    const blob=new Blob([text],{type:'application/json'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url; a.download=name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
+    info.textContent='Asked the browser to save '+label+'. If nothing appeared, tap the button again.';
+  }catch(e){info.textContent='That download did not start. Tap the button again.'}
+}
+
+function showRecovery(p,plan){
+  const intended={dataset:'intended-merge',note:'What the import tried to write. This is not a reading of storage.',exportedAt:new Date().toISOString()};
+  DKEY.forEach(k=>{intended[k]=(k in plan)?plan[k]:(p.stored[k].exists?p.stored[k].list:'absent')});
+
+  const observed={dataset:'storage-observed',note:'Read back from storage after the failed rollback.',exportedAt:new Date().toISOString()};
+  const unreadable=[];
+  DKEY.forEach(k=>{
+    try{const v=dget(k);observed[k]=v===null?'absent':JSON.parse(v)}
+    catch(e){unreadable.push(k);observed[k]='could not be read'}
+  });
+  if(unreadable.length)observed.unreadable=unreadable;
+
+  const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+  recov={stamp,original:p.text,intended:JSON.stringify(intended,null,2),observed:unreadable.length?null:JSON.stringify(observed,null,2)};
+  $('#recoveryPanel').hidden=false;
+  $('#saveObserved').disabled=unreadable.length>0;
+  $('#recoveryInfo').textContent=unreadable.length?'Storage state could not be read. Use the other two files.':'Three files are ready. Save each one.';
+  $('#importInfo').textContent='Import stopped. See the recovery files below.';
+  $('#recoveryPanel').scrollIntoView({block:'start'});
+}
+
+function applyImport(mode){
+  if(!pend)return;
+  const p=pend;
+  const plan={};
+  DKEY.forEach(k=>{
+    if(!p.incoming[k])return;
+    const add=(mode==='all'?p.itemsAll:p.itemsNew)[k]||[];
+    if(!add.length)return;
+    plan[k]=p.stored[k].list.concat(add);
+  });
+  $('#importPanel').hidden=true;
+  const info=$('#importInfo');
+  const keys=Object.keys(plan);
+  if(!keys.length){info.textContent='Nothing to add. Stored records are unchanged.';pend=null;$('#importFile').value='';return}
+
+  const snap={};
+  DKEY.forEach(k=>{snap[k]=dget(k)});
+  const touch=[];
+  try{
+    keys.forEach(k=>{localStorage.setItem('maestia2.'+k,JSON.stringify(plan[k]));touch.push(k)});
+  }catch(err){
+    const r=rollback(snap,touch);
+    pend=null; $('#importFile').value='';
+    if(r.ok){info.textContent='Import failed (storage write error). Your stored data was restored and read back. No records were added.';ping('Import failed. Stored data restored.')}
+    else showRecovery(p,plan);
+    return;
+  }
+  const mismatch=keys.filter(k=>dget(k)!==JSON.stringify(plan[k]));
+  if(mismatch.length){
+    const r=rollback(snap,keys);
+    pend=null; $('#importFile').value='';
+    if(r.ok){info.textContent='The browser did not keep the new records. Your stored data was restored and read back. No records were added.';ping('Import failed. Stored data restored.')}
+    else showRecovery(p,plan);
+    return;
+  }
+
+  renderTasks();renderNotes();renderCards();
+  const count=k=>((mode==='all'?p.itemsAll:p.itemsNew)[k]||[]).length;
+  info.textContent='Added '+count('tasks')+' tasks, '+count('notes')+' notes and '+count('cards')+' cards. '+(mode==='all'?'Exact copies were added too.':'Exact copies were skipped.')+' Every earlier record was kept.';
+  ping('Import finished.');
+  pend=null;
+  $('#importFile').value='';
+}
+
 $('#importFile').onchange=async e=>{
   const f=e.target.files[0]; if(!f)return;
-  const info=$('#importInfo');
-  try{
-    const raw=JSON.parse(await f.text());
-    const bag=raw&&raw.keys?raw.keys:raw;
-    const src={tasks:(bag&&bag.tasks)||[],notes:(bag&&bag.notes)||[],cards:(bag&&bag.cards)||[]};
-    const added=[];
-    ['tasks','notes','cards'].forEach(k=>{
-      const cur=read(k);
-      const seen={};
-      cur.forEach(x=>{seen[JSON.stringify(x)]=1});
-      let n=0;
-      (Array.isArray(src[k])?src[k]:[]).forEach(o=>{
-        if(!o||typeof o!=='object')return;
-        const item=norm[k](o);
-        if(k==='tasks'&&!item.text)return;
-        if(k==='cards'&&(!item.front||!item.back))return;
-        const sig=JSON.stringify(item);
-        if(seen[sig])return;
-        seen[sig]=1; cur.push(item); n++;
-      });
-      write(k,cur); added.push(n+' '+k);
-    });
-    renderTasks(); renderNotes(); renderCards();
-    info.textContent='Added '+added.join(', ')+'. Everything already here was kept.';
-    ping('Import finished.');
-  }catch(err){
-    info.textContent='That file could not be read. Nothing was changed.';
-    ping('Import failed. Nothing changed.');
-  }
+  $('#importInfo').textContent='Reading '+f.name+'…';
+  let text=null;
+  try{text=await f.text()}catch(err){text=null}
   e.target.value='';
+  if(text===null){$('#importInfo').textContent='That file could not be read. Nothing was changed.';return}
+  prepareImport(text);
 };
+$('#importApply').onclick=()=>applyImport('new');
+$('#importAll').onclick=()=>applyImport('all');
+$('#importCancel').onclick=()=>{pend=null;$('#importPanel').hidden=true;$('#importInfo').textContent='Import cancelled. Nothing was changed.'};
+
+$('#saveOriginal').onclick=()=>{if(recov)saveText('maestia-import-original-'+recov.stamp+'.json',recov.original,'the original import file')};
+$('#saveIntended').onclick=()=>{if(recov)saveText('maestia-merge-intended-'+recov.stamp+'.json',recov.intended,'the intended result')};
+$('#saveObserved').onclick=()=>{if(recov&&recov.observed)saveText('maestia-storage-observed-'+recov.stamp+'.json',recov.observed,'the storage state as read back')};
+$('#recoveryClose').onclick=()=>{if(confirm('Did you save all three files?')){$('#recoveryPanel').hidden=true;recov=null}};
 
 $('#search').onkeydown=e=>{
   if(e.key!=='Enter')return;
