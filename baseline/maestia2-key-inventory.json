@@ -1,0 +1,39 @@
+{
+  "generated": "2026-12-11",
+  "source": "maestia_dashboard_v2.html @ commit 078f55f",
+  "method": "static read of the source only. No browser ran. Live localStorage values are NOT in this file.",
+  "storage": "window.localStorage",
+  "keyPrefix": "maestia2.",
+  "keys": [
+    {
+      "key": "maestia2.tasks",
+      "type": "array",
+      "items": { "text": "string", "date": "string (YYYY-MM-DD or '')", "done": "boolean" },
+      "writtenBy": "#addTask (push), task checkbox onchange (done flag)",
+      "readBy": "renderTasks()",
+      "defaultWhenMissing": "[]"
+    },
+    {
+      "key": "maestia2.notes",
+      "type": "array",
+      "items": { "title": "string (fallback 'Untitled note')", "text": "string", "date": "string (toLocaleString)" },
+      "order": "newest first (unshift)",
+      "writtenBy": "#saveNote",
+      "readBy": "renderNotes()",
+      "defaultWhenMissing": "[]"
+    },
+    {
+      "key": "maestia2.cards",
+      "type": "array",
+      "items": { "front": "string", "back": "string" },
+      "writtenBy": "#saveCard",
+      "readBy": "renderCards()",
+      "defaultWhenMissing": "[]"
+    }
+  ],
+  "readHelper": "read(k) = JSON.parse(localStorage['maestia2.'+k]) || [], on parse error returns []",
+  "writeHelper": "write(k,v) = localStorage['maestia2.'+k] = JSON.stringify(v)",
+  "absentKeys": "No key is created until the user saves that kind of item.",
+  "noClearCalls": "No localStorage.clear(), removeItem or key rename exists in the baseline.",
+  "limitation": "Values on the user's device must be exported by the user. Until then this is a schema inventory, not a data backup."
+}
