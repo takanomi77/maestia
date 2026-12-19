@@ -1,0 +1,12 @@
+# Baseline SHA-256 manifest
+
+Original input archive:
+02cdbc28ec7ce4db3fae1d84310848bf67dd7b1e15e4d01be2bdc3f15c43dcf8  /home/ubuntu/upload/MAESTIA-reviewed-fixed.zip
+
+Working source files:
+f8289723fc71f7367ef00aea8b1f4096ff673b489dfbf133ee861c3e5aa448d8  site/worker.js
+7338ca7a84a3df8f55e9b80a853dd62a735c1c0896f4f3b3b75e71175d1f1b02  site/wrangler.staging.toml
+d145554f3c14db49e96b4d0adc5431d6ed70a9ac500d62ff9ad88b721aca425f  site/migrations/0001_memory_sync.sql
+d691826b3c1948db91b8ab9d883359b33d82d8174a29ca629936f78b3ea722e5  site/public/index.html
+f1696f7aa74cda733d9686406e42d7315df8198a98d67efa9b7e3026e2a494da  backups/index.original.html
+d691826b3c1948db91b8ab9d883359b33d82d8174a29ca629936f78b3ea722e5  backups/index.redesigned.html

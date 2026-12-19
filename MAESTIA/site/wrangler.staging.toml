@@ -1,0 +1,21 @@
+# Staging Worker configuration for MAESTIA.
+# Deploy with: npx wrangler deploy -c wrangler.staging.toml
+# Do not reuse the production database for staging tests.
+
+name = "maestia-staging"
+main = "worker.js"
+compatibility_date = "2026-11-26"
+workers_dev = true
+
+[vars]
+# Kill switch: "0" keeps Smart Memory sync routes disabled.
+MEMORY_SYNC_ENABLED = "0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "maestia_staging_db"
+database_id = "e3c2bf38-df2b-4ac7-aa5a-990735d6935a"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"

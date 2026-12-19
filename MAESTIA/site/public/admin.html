@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>SKIPPER Admin</title>
+<style>
+:root{--bg:#0f1115;--card:#1a1d24;--line:#2a2e38;--txt:#e8eaf0;--mut:#9aa1b2;--acc:#5b8def;--red:#e55353;--grn:#4caf7d;}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+.wrap{max-width:1180px;margin:0 auto;padding:20px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:18px 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.08em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.stat .n{font-size:26px;font-weight:700}.stat .l{font-size:12px;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--mut);font-weight:600}
+.btn{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:12px;margin:2px}
+.btn.red{background:var(--red)}.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--txt)}
+input,select,textarea{background:#0f1115;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px;width:100%}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;background:#2a2e38}
+.tag.open{background:#3a2a2a;color:#ff9a9a}.tag.resolved{background:#1f3a2a;color:#7ee0a8}
+.muted{color:var(--mut);font-size:12px}
+.err{color:var(--red);padding:12px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SKIPPER Admin</h1>
+  <div class="muted" id="who">Checking session…</div>
+  <div id="denied" class="err hidden">Access denied. Admins only.</div>
+  <div id="app" class="hidden">
+    <h2>Overview</h2>
+    <div class="card grid" id="stats"></div>
+    <h2>Users</h2>
+    <div class="card">
+      <div class="row"><input id="uq" placeholder="Search email or name"/><button class="btn" id="usearch">Search</button></div>
+      <div id="users"></div>
+    </div>
+    <h2>Bug reports</h2>
+    <div class="card">
+      <div class="row">
+        <select id="bstatus"><option value="">All</option><option value="open">Open</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select>
+        <button class="btn" id="bload">Load</button>
+      </div>
+      <div id="bugs"></div>
+    </div>
+    <h2>Security events</h2>
+    <div class="card"><div id="events"></div></div>
+  </div>
+</div>
+<script>
+const API=(p)=>fetch(p,{credentials:"include"});
+async function init(){
+  const r=await API("/api/auth/me");const j=await r.json().catch(()=>null);
+  if(!j||!j.authenticated||j.user.role!=="admin"){ document.getElementById("who").textContent="Not signed in as admin."; document.getElementById("denied").classList.remove("hidden"); return; }
+  document.getElementById("who").textContent="Signed in as "+j.user.email;
+  document.getElementById("app").classList.remove("hidden");
+  await loadStats(); await loadUsers(); await loadBugs(); await loadEvents();
+}
+async function loadStats(){
+  const r=await API("/api/admin/stats");const j=await r.json();
+  const s=document.getElementById("stats");
+  s.innerHTML=`<div class="stat"><div class="n">${j.users}</div><div class="l">Users</div></div>
+    <div class="stat"><div class="n">${j.active}</div><div class="l">Active</div></div>
+    <div class="stat"><div class="n">${j.reports}</div><div class="l">Bug reports</div></div>
+    <div class="stat"><div class="n">${j.openReports}</div><div class="l">Open reports</div></div>
+    <div class="stat"><div class="n">${j.events}</div><div class="l">Security events</div></div>`;
+}
+async function loadUsers(){
+  const q=document.getElementById("uq").value;
+  const r=await API("/api/admin/users"+(q?"?q="+encodeURIComponent(q):""));
+  const j=await r.json();
+  const rows=(j.users||[]).map(u=>`<tr><td>${esc(u.email)}</td><td>${esc(u.name)}</td><td>${esc(u.role)}</td><td>${esc(u.status)}</td><td>${new Date(u.created_at).toLocaleString()}</td><td>
+    <button class="btn ghost" onclick="setStatus('${u.id}','active')">Activate</button>
+    <button class="btn red" onclick="setStatus('${u.id}','suspended')">Suspend</button></td></tr>`).join("");
+  document.getElementById("users").innerHTML=`<table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+async function setStatus(id,status){
+  await fetch("/api/admin/users/"+id,{method:"PATCH",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({status})});
+  await loadUsers();
+}
+async function loadBugs(){
+  const st=document.getElementById("bstatus").value;
+  const r=await API("/api/bugs"+(st?"?status="+st:""));
+  const j=await r.json();
+  const rows=(j.reports||[]).map(b=>`<tr><td>${esc(b.category)}</td><td>${esc(b.severity)}</td><td><span class="tag ${b.status}">${esc(b.status)}</span></td><td>${esc((b.description||"").slice(0,120))}</td><td>${new Date(b.created_at).toLocaleString()}</td><td>
+    <select onchange="updateBug('${b.id}',this.value)"><option value="">Status…</option><option value="open">Open</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select>
+    <input placeholder="Internal note" style="margin-top:4px" onblur="noteBug('${b.id}',this.value)"/></td></tr>`).join("");
+  document.getElementById("bugs").innerHTML=`<table><thead><tr><th>Category</th><th>Severity</th><th>Status</th><th>Description</th><th>Date</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+async function updateBug(id,status){ if(!status) return; await fetch("/api/bugs/"+id,{method:"PATCH",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({status})}); await loadBugs(); }
+async function noteBug(id,note){ if(!note) return; await fetch("/api/bugs/"+id,{method:"PATCH",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({admin_note:note})}); }
+async function loadEvents(){
+  const r=await API("/api/admin/security-events");const j=await r.json();
+  const rows=(j.events||[]).map(e=>`<tr><td>${esc(e.type)}</td><td>${esc(e.ip)}</td><td>${esc((e.detail||"").slice(0,120))}</td><td>${new Date(e.created_at).toLocaleString()}</td></tr>`).join("");
+  document.getElementById("events").innerHTML=`<table><thead><tr><th>Type</th><th>IP</th><th>Detail</th><th>Date</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]))}
+document.getElementById("usearch").onclick=loadUsers;
+document.getElementById("bload").onclick=loadBugs;
+init();
+</script>
+</body>
+</html>
